@@ -7,7 +7,7 @@ import unittest
 from datetime import datetime
 from pathlib import Path
 
-from engine import PLC, ErrorPrograma, evaluar, validar
+from engine import PLC, ErrorPrograma, evaluar, nombres_virtuales, normalizar, validar
 from hal import HardwareSim
 
 EJEMPLO = json.loads((Path(__file__).parent / "programa_ejemplo.json").read_text(encoding="utf-8"))
@@ -226,6 +226,81 @@ class LogicaTests(unittest.TestCase):
         self.assertTrue(evaluar({"or": ["b", "a"]}, env))
         self.assertFalse(evaluar({"and": ["a", {"not": "a"}]}, env))
         self.assertTrue(evaluar({"cmp": ["t", ">=", 26]}, env))
+
+
+def con_camara(**cambios):
+    p = copy.deepcopy(EJEMPLO)
+    p["camaras"] = {"puerta": {"fuente": "usb:0", "fps": 2,
+                               "detectar": ["persona", "perro"], "reconocer": True}}
+    p["personas"] = {"juan": "Juan"}
+    p["camaras"]["puerta"].update(cambios)
+    return p
+
+
+class CamarasValidacionTests(unittest.TestCase):
+    def test_camara_valida_sin_errores(self):
+        self.assertEqual(validar(con_camara()), [])
+
+    def test_fuente_invalida(self):
+        for fuente in ["cam0", "usb:", "usb:x", "rtsp://", "http://x"]:
+            with self.subTest(fuente=fuente):
+                self.assertTrue(validar(con_camara(fuente=fuente)))
+
+    def test_fuentes_validas(self):
+        for fuente in ["usb:0", "csi:1", "rtsp://u:p@192.168.1.50/stream1"]:
+            with self.subTest(fuente=fuente):
+                self.assertEqual(validar(con_camara(fuente=fuente)), [])
+
+    def test_nombre_camara_invalido(self):
+        for nombre in ["Patio", "pa tio", "patió"]:
+            with self.subTest(nombre=nombre):
+                p = con_camara()
+                p["camaras"][nombre] = p["camaras"].pop("puerta")
+                self.assertTrue(validar(p))
+
+    def test_detectar_y_fps_fuera_de_rango(self):
+        self.assertTrue(validar(con_camara(detectar=["gato"])))
+        self.assertTrue(validar(con_camara(detectar=[])))
+        self.assertTrue(validar(con_camara(fps=0)))
+        self.assertTrue(validar(con_camara(fps=11)))
+
+    def test_colision_virtual_con_entrada(self):
+        p = con_camara()
+        p["entradas"]["puerta_persona"] = 4
+        self.assertTrue(any("puerta_persona" in e for e in validar(p)))
+
+    def test_regla_usa_persona_no_registrada(self):
+        p = con_camara()
+        p["reglas"].append({"bobina": "luz_pasillo", "si": "puerta_pedro"})
+        self.assertTrue(validar(p))
+
+    def test_virtual_de_persona_solo_existe_con_reconocer(self):
+        p = con_camara(reconocer=False)
+        p["reglas"].append({"bobina": "luz_pasillo", "si": "puerta_juan"})
+        self.assertTrue(validar(p))
+
+    def test_virtual_no_puede_ser_bobina(self):
+        p = con_camara()
+        p["reglas"].append({"bobina": "puerta_persona", "si": True})
+        self.assertTrue(validar(p))
+
+    def test_persona_con_slug_invalido(self):
+        p = con_camara()
+        p["personas"] = {"Juan Pérez": "Juan"}
+        self.assertTrue(validar(p))
+
+    def test_nombres_virtuales(self):
+        p = con_camara()
+        p["personas"] = {"juan": "Juan", "ana": "Ana"}
+        self.assertEqual(nombres_virtuales(p), {
+            "puerta_persona": "puerta", "puerta_perro": "puerta",
+            "puerta_desconocido": "puerta", "puerta_juan": "puerta", "puerta_ana": "puerta"})
+
+    def test_normalizar_defaults(self):
+        p = normalizar({"camaras": {"puerta": {"fuente": "usb:0", "detectar": ["perro"]}}})
+        self.assertEqual(p["camaras"]["puerta"]["fps"], 2)
+        self.assertIs(p["camaras"]["puerta"]["reconocer"], False)
+        self.assertEqual(p["personas"], {})
 
 
 if __name__ == "__main__":

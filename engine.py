@@ -23,9 +23,16 @@ OPERADORES = {
 }
 TIPOS_BLOQUE = ("TON", "TOF", "FLANCO")
 TIPOS_BOBINA = ("salida", "motor", "marca")
+# Cámaras y personas: nombres en minúsculas, sin acentos ni espacios, porque
+# forman parte de los nombres de las entradas virtuales (p. ej. puerta_juan).
+SLUG_RE = re.compile(r"^[a-z][a-z0-9_]{0,30}$")
+FUENTE_RE = re.compile(r"^(usb:\d{1,2}|csi:\d{1,2}|rtsp://[^\s/]+\S*)$")
+DETECTABLES = ("persona", "perro")
+FPS_MIN, FPS_MAX = 1, 10
 DEFAULTS = {
     "nombre": "", "scan_ms": 100, "entradas": {}, "salidas": {}, "motores": {},
     "marcas": [], "valores": {}, "bloques": {}, "reglas": [], "secuencias": [],
+    "camaras": {}, "personas": {},
 }
 
 
@@ -43,7 +50,62 @@ def normalizar(prog):
     out = copy.deepcopy(prog)
     for clave, valor in DEFAULTS.items():
         out.setdefault(clave, copy.deepcopy(valor))
+    for cam in out["camaras"].values():
+        if isinstance(cam, dict):
+            cam.setdefault("fps", 2)
+            cam.setdefault("reconocer", False)
     return out
+
+
+def _nombres_de_camara(cam, c, personas):
+    """Entradas virtuales que publica una cámara. Tolerante: lo usa también validar."""
+    if not isinstance(c, dict) or not isinstance(c.get("detectar"), list):
+        return []
+    nombres = [f"{cam}_{clase}" for clase in DETECTABLES if clase in c["detectar"]]
+    if c.get("reconocer") is True:
+        nombres.append(f"{cam}_desconocido")
+        nombres += [f"{cam}_{slug}" for slug in personas]
+    return nombres
+
+
+def nombres_virtuales(prog):
+    """Nombre de cada entrada virtual -> cámara que la publica."""
+    personas = [p for p in prog.get("personas", {}) if isinstance(p, str)]
+    return {nombre: cam
+            for cam, c in prog.get("camaras", {}).items()
+            for nombre in _nombres_de_camara(cam, c, personas)}
+
+
+def _errores_camaras(camaras, personas, errores):
+    for slug, nombre in personas.items():
+        ruta = f"personas.{slug}"
+        if not isinstance(slug, str) or not SLUG_RE.match(slug):
+            errores.append(f"{ruta}: nombre inválido (minúsculas, números y _; "
+                           f"empieza con letra; máx. 31)")
+        if not isinstance(nombre, str) or not nombre.strip() or len(nombre) > 40:
+            errores.append(f"{ruta}: el nombre visible debe ser texto de 1 a 40 caracteres")
+
+    for cam, c in camaras.items():
+        ruta = f"camaras.{cam}"
+        if not isinstance(cam, str) or not SLUG_RE.match(cam):
+            errores.append(f"{ruta}: nombre inválido (minúsculas, números y _; "
+                           f"empieza con letra; máx. 31)")
+        if not isinstance(c, dict):
+            errores.append(f"{ruta}: debe ser un objeto")
+            continue
+        fuente = c.get("fuente")
+        if not isinstance(fuente, str) or not FUENTE_RE.match(fuente):
+            errores.append(f"{ruta}: 'fuente' debe ser usb:N, csi:N o rtsp://usuario:clave@host/ruta")
+        fps = c.get("fps", 2)
+        if not isinstance(fps, int) or isinstance(fps, bool) or not FPS_MIN <= fps <= FPS_MAX:
+            errores.append(f"{ruta}: 'fps' debe ser un entero de {FPS_MIN} a {FPS_MAX}")
+        det = c.get("detectar")
+        if (not isinstance(det, list) or not det or len(set(map(str, det))) != len(det)
+                or any(d not in DETECTABLES for d in det)):
+            errores.append(f"{ruta}: 'detectar' debe ser una lista sin repetir de "
+                           f"{list(DETECTABLES)}, con al menos un elemento")
+        if not isinstance(c.get("reconocer", False), bool):
+            errores.append(f"{ruta}: 'reconocer' debe ser true o false")
 
 
 # ------------------------------------------------------------------ expresiones
@@ -129,6 +191,9 @@ def validar(prog):
     bloques = bloque("bloques", dict)
     reglas = bloque("reglas", list)
     secuencias = bloque("secuencias", list)
+    camaras = bloque("camaras", dict)
+    personas = bloque("personas", dict)
+    _errores_camaras(camaras, personas, errores)
 
     scan_ms = prog.get("scan_ms", 100)
     if not _es_numero(scan_ms) or not 10 <= scan_ms <= 5000:
@@ -213,11 +278,14 @@ def validar(prog):
             if not _es_numero(pt) or pt <= 0:
                 errores.append(f"{ruta}: 'pt_s' debe ser un número > 0 para {c.get('tipo')}")
 
+    # Entradas virtuales de cada cámara: se registran como tags de solo lectura
+    # ("virtual" no es bobina), así chocan con cualquier otro nombre.
+    slugs = [s for s in personas if isinstance(s, str)]
+    for cam, c in camaras.items():
+        for n in _nombres_de_camara(cam, c, slugs):
+            registrar(n, "virtual", f"camaras.{cam}")
+
     # Pasada 2: referencias y expresiones (ya existen todos los tags)
-    for n, c in motores.items():
-        il = c.get("interbloqueo") if isinstance(c, dict) else None
-        if il is not None and il != n and isinstance(il, str) and il not in motores:
-            pass  # ya reportado en la pasada 1
 
     for n, c in bloques.items():
         if isinstance(c, dict):
