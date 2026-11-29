@@ -13,7 +13,13 @@ Un PLC de scan (entradas → lógica → salidas) en Python para Raspberry Pi. E
 | `app.py` | Servidor web Flask: API, token y guardado del programa |
 | `templates/index.html` | Interfaz móvil: control, editor de programa, ayuda |
 | `programa_ejemplo.json` | Ejemplo: luz de pasillo con PIR, luz de sala por botón, ventilador por temperatura, persiana con fines de carrera y dos secuencias programadas |
-| `test_engine.py`, `test_app.py` | Pruebas (sin hardware) |
+| `fuente_video.py` | Cámaras USB, CSI (picamera2) y RTSP; oculta las credenciales en los logs |
+| `vigilancia.py` | Confirmación por fotogramas y etiquetas de cada cámara (sin dependencias de visión) |
+| `vision_modelos.py` | Detector de personas y perros (YOLO) y reconocedor de rostros (YuNet + SFace) |
+| `registro.py` | Inscripción de personas, comparación por coseno y guardado de embeddings |
+| `vision.py` | Proceso de visión, uno por cámara; publica en el PLC |
+| `deploy/plc-vision@.service` | Servicio systemd para una cámara |
+| `test_*.py` | Pruebas (sin hardware ni cámara): `python3 -m unittest` |
 
 ## Instalación en la Raspberry Pi 5
 
@@ -127,9 +133,70 @@ No expongas el puerto 8080 a internet. Lo más seguro es una VPN como Tailscale 
 - `repetir: true` vuelve al primer paso al terminar (requiere al menos un paso con tiempo o condición).
 - Lo que pone una secuencia sobrescribe la lógica de reglas, y el ON/OFF manual sobrescribe a ambas (pero no a los interbloqueos).
 
+## Cámaras y reconocimiento de personas
+
+Cada cámara corre en su propio proceso (`vision.py`) y publica cuatro tipos de entradas virtuales, que se usan en reglas, secuencias y temporizadores igual que un sensor:
+
+- `<cam>_persona`: se ve una persona.
+- `<cam>_perro`: se ve un perro (genérico, no reconoce a un perro en particular).
+- `<cam>_desconocido`: se ve un rostro que no está registrado.
+- `<cam>_<persona>`: se reconoce a una persona registrada.
+
+**Fuentes admitidas**
+
+| Fuente | Ejemplo | Notas |
+|---|---|---|
+| USB | `usb:0` | El número es el índice de `/dev/video`. |
+| CSI (Pi Camera) | `csi:0` | Requiere `sudo apt install python3-picamera2` y crear el entorno con `--system-site-packages`. |
+| RTSP (IP) | `rtsp://usuario:clave@192.168.1.50/stream1` | Se conecta por TCP con 5 s de espera. La clave no aparece en los logs ni en la web. |
+
+**Modelos**: van en `modelos/` (o en la carpeta de `PLC_MODELOS`). El código no los descarga.
+
+- `yolov8n.onnx`: exportado en una PC con `ultralytics` (`yolo export model=yolov8n.pt format=onnx`).
+- `face_detection_yunet_2023mar.onnx` y `face_recognition_sface_2021dec.onnx`: los modelos de OpenCV Zoo.
+
+**Configuración** (en el programa, dentro del editor JSON):
+
+```json
+"camaras": {
+  "puerta": {"fuente": "usb:0", "fps": 2, "detectar": ["persona", "perro"], "reconocer": true},
+  "patio":  {"fuente": "rtsp://usuario:clave@192.168.1.50/stream1", "fps": 1, "detectar": ["perro"]}
+},
+"personas": {"juan": "Juan"}
+```
+
+- `fps`: de 1 a 10. Más fps usa más CPU de la Pi.
+- `reconocer: true` activa el reconocimiento de rostros. Sin ello solo se detecta `persona` y `perro`.
+- Los nombres de cámara y de persona usan minúsculas, números y `_`, sin acentos ni espacios.
+
+**Inscribir a una persona**: en la pestaña **Programa**, sección **Personas**, escribe el nombre, pulsa **Añadir** y luego **Fotos**. Elige de 5 a 10 fotos JPEG o PNG, cada una con un solo rostro, con buena luz y de frente y de costado. Si una foto no sirve, no se inscribe nada y el aviso dice cuál. Las fotos no se guardan: solo queda el vector del rostro en `rostros.json`. Para borrar a alguien, usa **Borrar**; no se puede si una regla lo usa.
+
+**Ejecutar**: con el PLC en marcha, en otra terminal:
+
+```bash
+source .venv/bin/activate
+python3 vision.py puerta
+```
+
+Para dejarlo como servicio, una unidad por cámara:
+
+```bash
+sudo cp deploy/plc-vision@.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now plc-vision@puerta
+```
+
+Edita antes la unidad para cambiar `TU_USUARIO`. Si cambias la configuración de una cámara (fuente, fps o detectar), reinicia su proceso con `sudo systemctl restart plc-vision@puerta`.
+
+**Seguridad**: si el proceso de visión se detiene o la cámara se desconecta, sus entradas pasan a falso en menos de 5 s, así que ninguna luz ni motor queda encendido por una detección vieja. El PLC sigue funcionando sin cámara.
+
+**Calibración**: el umbral de coincidencia es 0.363 (coseno). Si confunde a dos personas, sube el umbral; si no reconoce a nadie con buena luz, bájalo. Revísalo con 3 personas y 3 fotos de cada una antes de confiar en una cerradura o una alarma.
+
 ## Limitaciones y siguientes pasos
 
 - El editor es JSON. Si quieres un editor por formularios (añadir sensores y reglas con botones), es el siguiente paso natural.
 - Cambiar el programa en caliente reinicia el estado: los temporizadores y las secuencias en curso vuelven a cero, y las salidas se apagan un instante.
 - Si el proceso falla durante la ejecución, todas las salidas se apagan y el PLC queda detenido hasta que cargues el programa de nuevo o reinicies el servicio.
+- La visión identifica a una persona solo cuando se ve su rostro. Si está de espaldas o lejos, cuenta como `persona` pero no como identificada.
+- La visión corre en CPU. Con varias cámaras a alto fps, la Pi 5 puede saturarse; empieza con 1 o 2 fps por cámara.
 - Pendiente para una segunda versión: integración con MQTT o Home Assistant, lectura de sensores 1-Wire (DS18B20) para `valores`, y HTTPS.
