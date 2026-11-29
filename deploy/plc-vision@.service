@@ -1,0 +1,17 @@
+# Un servicio por cámara:  sudo systemctl enable --now plc-vision@puerta
+# Sustituya TU_USUARIO y, si cambió el nombre de la unidad del PLC, ajuste After=.
+[Unit]
+Description=Visión del PLC, cámara %i
+After=plc-domotica.service network-online.target
+Wants=network-online.target
+
+[Service]
+User=TU_USUARIO
+WorkingDirectory=/home/TU_USUARIO/plc_domotica
+EnvironmentFile=/home/TU_USUARIO/plc_domotica/.env
+ExecStart=/home/TU_USUARIO/plc_domotica/.venv/bin/python vision.py %i
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
