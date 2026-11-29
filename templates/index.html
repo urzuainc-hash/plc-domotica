@@ -1,0 +1,605 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b1017">
+<title>PLC · Domótica</title>
+<style>
+  :root {
+    --bg: #0b1017; --panel: #131b25; --panel2: #1a2432; --line: #243142;
+    --txt: #e7edf5; --mut: #8a9ab0;
+    --acc: #2dd4bf; --on: #34d399; --warn: #fbbf24; --bad: #f87171; --off: #334155;
+    --r: 16px;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--txt);
+    font: 15px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    -webkit-font-smoothing: antialiased; }
+  body { min-height: 100vh; padding-bottom: 96px; }
+  button, input, textarea { font: inherit; }
+
+  /* ---------- barra superior ---------- */
+  .top { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 12px;
+    padding: 12px 16px; background: rgba(11, 16, 23, .85); backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--line); }
+  .logo { width: 36px; height: 36px; border-radius: 10px; flex: none; display: grid; place-items: center;
+    background: linear-gradient(135deg, var(--acc), #0ea5e9); }
+  .logo svg { width: 20px; height: 20px; }
+  .titulo { flex: 1; min-width: 0; }
+  .titulo h1 { margin: 0; font-size: 16px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .titulo small { color: var(--mut); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
+  .pill { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 999px;
+    font-size: 12px; background: var(--panel2); border: 1px solid var(--line); color: var(--mut); white-space: nowrap; }
+  .pill i { width: 8px; height: 8px; border-radius: 50%; background: var(--off); }
+  .pill.ok i { background: var(--on); box-shadow: 0 0 8px var(--on); }
+  .pill.err i { background: var(--bad); box-shadow: 0 0 8px var(--bad); }
+  .icono-btn { width: 40px; height: 40px; flex: none; display: grid; place-items: center; cursor: pointer;
+    background: var(--panel2); border: 1px solid var(--line); color: var(--txt); border-radius: 12px; }
+  .icono-btn svg, .svg { width: 20px; height: 20px; }
+
+  /* ---------- contenido ---------- */
+  main { max-width: 760px; margin: 0 auto; padding: 16px; }
+  .tab { display: none; }
+  .tab.on { display: block; }
+  [hidden] { display: none !important; }
+  .alerta { display: flex; gap: 10px; align-items: flex-start; background: rgba(248, 113, 113, .1);
+    border: 1px solid rgba(248, 113, 113, .4); color: #fecaca; padding: 12px 14px; border-radius: 14px; margin-bottom: 14px; }
+  .alerta svg { width: 20px; height: 20px; flex: none; margin-top: 1px; }
+
+  .resumen { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 14px; }
+  .kpi { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 14px; }
+  .kpi b { display: block; font-size: 26px; font-weight: 700; line-height: 1.1; }
+  .kpi span { font-size: 12px; color: var(--mut); }
+  .kpi.bad b { color: var(--bad); }
+  .kpi.on b { color: var(--on); }
+
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 14px; margin-bottom: 14px; }
+  .card-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 12px; }
+  .card-h h2 { margin: 0; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--mut); font-weight: 650; }
+  .vacio { color: var(--mut); font-size: 14px; padding: 6px 0; }
+
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; }
+  .dev { background: var(--panel2); border: 1px solid var(--line); border-radius: 14px; padding: 12px;
+    display: flex; flex-direction: column; gap: 12px; transition: border-color .2s, box-shadow .2s; }
+  .dev.on { border-color: rgba(52, 211, 153, .45); box-shadow: 0 0 24px -12px rgba(52, 211, 153, .6); }
+  .dev.falla { border-color: rgba(248, 113, 113, .6); }
+  .dev-h { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .dev-ic { width: 40px; height: 40px; flex: none; border-radius: 12px; display: grid; place-items: center;
+    background: var(--panel); color: var(--mut); transition: .2s; }
+  .dev-ic svg { width: 22px; height: 22px; }
+  .dev.on .dev-ic { color: var(--on); background: rgba(52, 211, 153, .12); }
+  .dev.falla .dev-ic { color: var(--bad); background: rgba(248, 113, 113, .12); }
+  .dev-n { flex: 1; min-width: 0; }
+  .dev-n b { display: block; font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .dev-n small { display: block; font-size: 12px; color: var(--mut); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  /* control segmentado: Auto / ON / OFF */
+  .seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; padding: 3px; border-radius: 12px;
+    background: var(--bg); border: 1px solid var(--line); }
+  .seg button { min-height: 40px; border: 0; border-radius: 9px; background: transparent; color: var(--mut);
+    font-size: 13px; font-weight: 600; cursor: pointer; }
+  .seg button.sel { background: var(--panel2); color: var(--txt); box-shadow: 0 0 0 1px var(--line); }
+  .seg button.sel.on { color: var(--on); }
+  .seg button.sel.off { color: var(--bad); }
+  .seg button.sel.auto { color: var(--acc); }
+
+  .lista > * + * { border-top: 1px solid var(--line); }
+  .fila { display: flex; align-items: center; gap: 10px; padding: 10px 0; min-width: 0; }
+  .fila .nom { flex: 1; min-width: 0; }
+  .fila .nom b { display: block; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .fila .nom small { display: block; color: var(--mut); font-size: 12px; font-family: ui-monospace, Menlo, Consolas, monospace; }
+  .dot { width: 10px; height: 10px; flex: none; border-radius: 50%; background: var(--off); transition: .2s; }
+  .dot.on { background: var(--acc); box-shadow: 0 0 10px var(--acc); }
+  .val { font-size: 20px; font-weight: 700; min-width: 64px; text-align: right; font-variant-numeric: tabular-nums; }
+  .val small { font-size: 12px; color: var(--mut); font-weight: 500; margin-left: 2px; }
+
+  input[type=number], textarea { background: var(--bg); color: var(--txt); border: 1px solid var(--line); border-radius: 10px; }
+  input[type=number] { width: 96px; min-height: 40px; padding: 8px 10px; }
+  input[type=number]:focus, textarea:focus { outline: 2px solid rgba(45, 212, 191, .5); outline-offset: 0; }
+
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; padding: 8px 14px;
+    border-radius: 12px; border: 1px solid var(--line); background: var(--panel2); color: var(--txt); cursor: pointer; font-size: 14px; }
+  .btn svg { width: 18px; height: 18px; }
+  .btn.pri { background: var(--acc); color: #04201c; border-color: transparent; font-weight: 650; }
+  .btn.sec { background: transparent; }
+  .btn.peli { background: rgba(248, 113, 113, .12); color: #fecaca; border-color: rgba(248, 113, 113, .35); }
+  .btn.mini { min-height: 34px; padding: 6px 10px; font-size: 13px; border-radius: 10px; }
+  .btn.mini svg { width: 16px; height: 16px; }
+  .btn:active { transform: scale(.98); }
+
+  .chip { display: inline-flex; align-items: center; gap: 8px; padding: 7px 12px; margin: 0 6px 6px 0; border-radius: 999px;
+    background: var(--panel2); border: 1px solid var(--line); font-size: 13px; }
+
+  .seq { background: var(--panel2); border: 1px solid var(--line); border-radius: 14px; padding: 12px; margin-bottom: 10px; }
+  .seq:last-child { margin-bottom: 0; }
+  .seq-h { display: flex; align-items: center; gap: 10px; }
+  .seq-h b { flex: 1; min-width: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .seq-st { font-size: 12px; color: var(--mut); white-space: nowrap; }
+  .seq.activa .seq-st { color: var(--acc); }
+  .prog { height: 6px; border-radius: 999px; background: var(--bg); overflow: hidden; margin: 10px 0; }
+  .prog i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--acc), #38bdf8); transition: width .4s; }
+  .seq-acc { display: flex; gap: 8px; }
+
+  .alarmas { display: flex; flex-direction: column; gap: 8px; }
+  .alarma { display: flex; gap: 10px; align-items: flex-start; font-size: 14px; color: #fecaca;
+    background: rgba(248, 113, 113, .08); border: 1px solid rgba(248, 113, 113, .3); padding: 10px 12px; border-radius: 12px; }
+  .alarma svg { width: 18px; height: 18px; flex: none; margin-top: 1px; }
+  .sin-alarmas { display: flex; align-items: center; gap: 8px; color: var(--on); font-size: 14px; }
+  .sin-alarmas svg { width: 18px; height: 18px; }
+
+  .pie { text-align: center; color: var(--mut); font-size: 12px; margin: 6px 0 0; }
+
+  /* ---------- programa y ayuda ---------- */
+  .barra { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+  textarea { width: 100%; min-height: 56vh; padding: 12px; resize: vertical; line-height: 1.5;
+    font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; tab-size: 2; }
+  .res { margin-top: 12px; border-radius: 12px; padding: 10px 12px; font-size: 14px; display: none; }
+  .res.show { display: block; }
+  .res.ok { background: rgba(52, 211, 153, .1); border: 1px solid rgba(52, 211, 153, .35); color: #a7f3d0; }
+  .res.err { background: rgba(248, 113, 113, .1); border: 1px solid rgba(248, 113, 113, .35); color: #fecaca; }
+  .res div + div { margin-top: 4px; }
+
+  .ayuda h3 { font-size: 14px; margin: 14px 0 6px; font-weight: 650; }
+  .ayuda h3:first-child { margin-top: 0; }
+  .ayuda p, .ayuda li { font-size: 14px; color: #c7d2e0; }
+  .ayuda ul { padding-left: 18px; margin: 6px 0; }
+  .ayuda li { margin-bottom: 6px; }
+  pre { margin: 8px 0; padding: 12px; border-radius: 12px; background: var(--bg); border: 1px solid var(--line);
+    overflow-x: auto; font-size: 12.5px; line-height: 1.5; }
+  code { background: var(--bg); padding: 1px 6px; border-radius: 6px; font-size: 12.5px; }
+
+  /* ---------- aviso flotante ---------- */
+  .toast { position: fixed; left: 50%; bottom: 100px; transform: translate(-50%, 16px); opacity: 0; pointer-events: none;
+    background: #1f2a38; border: 1px solid var(--line); color: var(--txt); padding: 10px 14px; border-radius: 12px;
+    font-size: 14px; max-width: calc(100vw - 32px); box-shadow: 0 10px 30px rgba(0, 0, 0, .4); transition: .25s; z-index: 9; }
+  .toast.show { opacity: 1; transform: translate(-50%, 0); }
+  .toast.err { border-color: rgba(248, 113, 113, .5); color: #fecaca; }
+
+  /* ---------- barra inferior ---------- */
+  .tabbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; display: grid; grid-template-columns: repeat(3, 1fr);
+    gap: 4px; padding: 8px 10px calc(8px + env(safe-area-inset-bottom)); background: rgba(19, 27, 37, .92);
+    backdrop-filter: blur(10px); border-top: 1px solid var(--line); }
+  .tabbar button { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px 0;
+    background: none; border: 0; color: var(--mut); font-size: 12px; cursor: pointer; border-radius: 12px; }
+  .tabbar button.on { color: var(--acc); }
+  .tabbar button.on svg { filter: drop-shadow(0 0 6px rgba(45, 212, 191, .6)); }
+  .tabbar svg { width: 22px; height: 22px; }
+
+  @media (min-width: 720px) {
+    main { padding: 24px; }
+    .tabbar { left: 50%; right: auto; transform: translateX(-50%); width: 380px; bottom: 16px; border-radius: 18px;
+      border: 1px solid var(--line); }
+    body { padding-bottom: 120px; }
+  }
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="logo">
+    <svg viewBox="0 0 24 24" fill="none" stroke="#04201c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 9h6v6H9z"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M1 9h3M1 15h3M20 9h3M20 15h3"/></svg>
+  </div>
+  <div class="titulo">
+    <h1 id="casa">PLC domótica</h1>
+    <small id="sub">Conectando con la Raspberry…</small>
+  </div>
+  <span class="pill" id="estado"><i></i><span>Conectando</span></span>
+  <button class="icono-btn" id="btn-token" aria-label="Cambiar token"><svg class="svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M14 9l2 2"/></svg></button>
+</header>
+
+<main>
+  <div id="alerta" class="alerta" hidden></div>
+
+  <!-- ============ CONTROL ============ -->
+  <section class="tab on" id="t-control">
+    <div class="resumen">
+      <div class="kpi on"><b id="k-luces">0</b><span>luces encendidas</span></div>
+      <div class="kpi"><b id="k-motores">0</b><span>motores activos</span></div>
+      <div class="kpi" id="k-alarmas-box"><b id="k-alarmas">0</b><span>alarmas</span></div>
+    </div>
+
+    <div class="card"><div class="card-h"><h2>Luces y cargas</h2></div><div class="grid" id="salidas"></div></div>
+    <div class="card"><div class="card-h"><h2>Motores</h2></div><div class="grid" id="motores"></div></div>
+    <div class="card"><div class="card-h"><h2>Secuencias</h2></div><div id="secuencias"></div></div>
+    <div class="card"><div class="card-h"><h2>Sensores</h2></div><div class="lista" id="valores"></div></div>
+    <div class="card"><div class="card-h"><h2>Entradas</h2></div><div class="lista" id="entradas"></div></div>
+    <div class="card"><div class="card-h"><h2>Bloques y marcas</h2></div><div id="bloques"></div></div>
+
+    <div class="card">
+      <div class="card-h">
+        <h2>Alarmas</h2>
+        <button class="btn mini" id="btn-reset"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>Reset fallas</button>
+      </div>
+      <div id="alarmas"></div>
+    </div>
+    <p class="pie" id="pie"></p>
+  </section>
+
+  <!-- ============ PROGRAMA ============ -->
+  <section class="tab" id="t-programa">
+    <div class="card">
+      <div class="card-h"><h2>Programa (JSON)</h2></div>
+      <div class="barra">
+        <button class="btn sec" id="btn-validar">Validar</button>
+        <button class="btn pri" id="btn-aplicar">Aplicar y guardar</button>
+        <button class="btn sec" id="btn-restaurar">Versión anterior</button>
+        <button class="btn sec" id="btn-recargar">Recargar</button>
+        <button class="btn sec" id="btn-descargar">Descargar</button>
+      </div>
+      <textarea id="editor" spellcheck="false" aria-label="Programa en JSON"></textarea>
+      <div class="res" id="res"></div>
+    </div>
+  </section>
+
+  <!-- ============ AYUDA ============ -->
+  <section class="tab ayuda" id="t-ayuda">
+    <div class="card">
+      <div class="card-h"><h2>Estructura del programa</h2></div>
+      <p>Todo es JSON. Los nombres usan letras, números y guion bajo (máximo 32). Cada pin BCM se usa una sola vez.</p>
+<pre>"entradas":   {"boton_sala": {"pin": 27, "pull": "up"}}
+"salidas":    {"luz_sala": {"pin": 26, "activa_baja": true}}
+"motores":    {"persiana_sube": {"pin": 5, "activa_baja": true,
+               "interbloqueo": "persiana_baja", "max_s": 30}}
+"valores":    {"temp_sala": 22.0}
+"bloques":    {"f_sala":   {"tipo": "FLANCO", "entrada": "boton_sala"},
+               "t_pasillo": {"tipo": "TOF", "entrada": "pir", "pt_s": 120}}
+"reglas":     [{"bobina": "luz_sala", "si": {"or": ["f_sala", "luz_sala"]}}]
+"secuencias": [{"nombre": "Buenas noches", "disparo": {"hora": "23:00"},
+                "pasos": [{"poner": {"luz_sala": false}, "tiempo_s": 2}]}]</pre>
+    </div>
+    <div class="card">
+      <div class="card-h"><h2>Expresiones</h2></div>
+<pre>"nombre"                           tag: entrada, bobina, bloque o marca
+{"and": [a, b]}   {"or": [a, b]}   {"not": a}
+{"cmp": ["temp_sala", ">=", 26]}   comparación numérica</pre>
+      <ul>
+        <li>Varias reglas con la misma <code>bobina</code> se combinan con OR.</li>
+        <li>Las bobinas se leen del ciclo anterior, así un autoenclavado funciona como en un PLC real.</li>
+        <li><code>TON</code> retarda la activación, <code>TOF</code> mantiene la salida <code>pt_s</code> segundos tras soltar la entrada, y <code>FLANCO</code> da un pulso al pulsar un botón.</li>
+        <li>Un paso de secuencia termina por <code>tiempo_s</code>, por <code>hasta</code>, o por lo que ocurra primero.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <div class="card-h"><h2>Seguridad</h2></div>
+      <ul>
+        <li>Si dos motores con <code>interbloqueo</code> se piden a la vez, ambos se apagan y aparece una alarma.</li>
+        <li><code>max_s</code> corta un motor que sigue encendido más de ese tiempo. Queda en falla hasta soltar el mando o pulsar Reset.</li>
+        <li>Si el programa falla, todas las salidas se apagan.</li>
+        <li>Auto / ON / OFF manual es para pruebas: gana a la lógica, pero no a los interbloqueos.</li>
+        <li>Para cargas de 127/220 V usa relés o contactores con aislamiento. El paro de emergencia debe cortar la alimentación por hardware.</li>
+      </ul>
+    </div>
+  </section>
+</main>
+
+<nav class="tabbar" aria-label="Navegación">
+  <button class="on" data-tab="control"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>Control</button>
+  <button data-tab="programa"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 8l-4 4 4 4M16 8l4 4-4 4M14 4l-4 16"/></svg>Programa</button>
+  <button data-tab="ayuda"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .9-1 1.7v.5M12 17h.01"/></svg>Ayuda</button>
+</nav>
+
+<div class="toast" id="toast" role="status"></div>
+
+<script>
+const $ = (s, r = document) => r.querySelector(s);
+const q = (s) => document.querySelector(s);
+const ICON = {
+  bulb: '<path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"/>',
+  fan: '<circle cx="12" cy="12" r="1.8"/><path d="M12 10.2C11 6 13.5 3.5 16 4.5c1.6.6 1.4 3-.2 4.3M13.8 12c4-1 6.5 1.2 5.5 3.6-.7 1.6-2.9 1.5-4-.1M12 13.8c-1 4-3.5 6.5-6 5.5-1.6-.6-1.4-3 .2-4.3M10.2 12c-4 1-6.5-1.2-5.5-3.6.7-1.6 2.9-1.5 4 .1"/>',
+  blind: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M4 8h16M4 12h16M4 16h16"/>',
+  cog: '<circle cx="12" cy="12" r="3"/><path d="M12 2.5v2.8M12 18.7v2.8M2.5 12h2.8M18.7 12h2.8M5.3 5.3l2 2M16.7 16.7l2 2M5.3 18.7l2-2M16.7 7.3l2-2"/>',
+  chip: '<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2.5V6M15 2.5V6M9 18v3.5M15 18v3.5M2.5 9H6M2.5 15H6M18 9h3.5M18 15h3.5"/>',
+  alert: '<path d="M12 3l10 18H2z"/><path d="M12 10v4M12 17h.01"/>',
+  check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+  wifi: '<path d="M2 9a15 15 0 0 1 20 0M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0"/><circle cx="12" cy="19.5" r="1"/>',
+};
+const svg = (n) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICON[n] || ICON.chip}</svg>`;
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const etiqueta = (n) => n.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
+const iconoPara = (n, tipo) => {
+  if (tipo === "motor") return /persian|cortina|blind/.test(n) ? "blind" : "cog";
+  if (/vent/.test(n)) return "fan";
+  if (/persian|cortina/.test(n)) return "blind";
+  return "bulb";
+};
+
+let token = localStorage.getItem("plc_token") || "";
+let firma = "";
+let ocupado = false;
+let temporizadorToast = null;
+
+// ---------- red ----------
+async function api(ruta, metodo = "GET", cuerpo) {
+  const r = await fetch(ruta, {
+    method: metodo,
+    headers: { "Content-Type": "application/json", "X-PLC-Token": token },
+    body: cuerpo === undefined ? undefined : JSON.stringify(cuerpo),
+  });
+  let datos = {};
+  try { datos = await r.json(); } catch (_) { }
+  if (!r.ok) {
+    const e = new Error(r.status === 401 ? "Token incorrecto (toca la llave)" : (datos.error || `Error HTTP ${r.status}`));
+    e.errores = datos.errores || [];
+    throw e;
+  }
+  return datos;
+}
+
+async function accion(fn) {
+  try { await fn(); }
+  catch (e) { toast([e.message, ...e.errores].join(" · "), true); }
+  refrescar();
+}
+
+// ---------- avisos ----------
+function toast(texto, error = false) {
+  const t = $("#toast");
+  t.textContent = texto;
+  t.className = "toast show" + (error ? " err" : "");
+  clearTimeout(temporizadorToast);
+  temporizadorToast = setTimeout(() => { t.className = "toast" + (error ? " err" : ""); }, error ? 6000 : 2800);
+}
+
+function setEstado(clase, texto) {
+  const p = $("#estado");
+  p.className = "pill " + clase;
+  p.querySelector("span").textContent = texto;
+}
+
+// ---------- construcción de tarjetas ----------
+function tarjetaSalida(n, tipo) {
+  return `<div class="dev" data-dev="${n}">
+    <div class="dev-h">
+      <div class="dev-ic">${svg(iconoPara(n, tipo))}</div>
+      <div class="dev-n"><b>${esc(etiqueta(n))}</b><small data-st="${n}">—</small></div>
+    </div>
+    <div class="seg">
+      <button data-n="${n}" data-m="auto">Auto</button>
+      <button data-n="${n}" data-m="on">ON</button>
+      <button data-n="${n}" data-m="off">OFF</button>
+    </div>
+  </div>`;
+}
+
+function construir(est) {
+  const de = (t) => Object.keys(est.tipos).filter((n) => est.tipos[n] === t);
+  const simular = est.simulacion;
+
+  $("#salidas").innerHTML = de("salida").map((n) => tarjetaSalida(n, "salida")).join("") || `<div class="vacio">Sin salidas definidas.</div>`;
+  $("#motores").innerHTML = de("motor").map((n) => tarjetaSalida(n, "motor")).join("") || `<div class="vacio">Sin motores definidos.</div>`;
+
+  $("#entradas").innerHTML = de("entrada").map((n) => `
+    <div class="fila">
+      <i class="dot" data-dot="${n}"></i>
+      <div class="nom"><b>${esc(etiqueta(n))}</b><small>${n}</small></div>
+      ${simular ? `<button class="btn mini" data-sim="${n}" data-v="1">ON</button>
+                   <button class="btn mini" data-sim="${n}" data-v="0">OFF</button>` : ""}
+    </div>`).join("") || `<div class="vacio">Sin entradas.</div>`;
+
+  $("#valores").innerHTML = de("valor").map((n) => `
+    <div class="fila">
+      <div class="nom"><b>${esc(etiqueta(n))}</b><small>${n}</small></div>
+      <span class="val" data-val="${n}">—</span>
+      <input type="number" step="any" inputmode="decimal" placeholder="nuevo" data-in="${n}" aria-label="Nuevo valor de ${esc(n)}">
+      <button class="btn mini pri" data-enviar="${n}">Enviar</button>
+    </div>`).join("") || `<div class="vacio">Sin sensores definidos.</div>`;
+
+  const bl = [...de("marca"), ...de("bloque")];
+  $("#bloques").innerHTML = bl.map((n) => `<span class="chip"><i class="dot" data-dot="${n}"></i>${esc(n)}</span>`).join("") || `<div class="vacio">Sin bloques ni marcas.</div>`;
+
+  $("#secuencias").innerHTML = Object.keys(est.secuencias).map((n) => `
+    <div class="seq" data-seq="${esc(n)}">
+      <div class="seq-h"><b>${esc(n)}</b><span class="seq-st" data-seqst>parada</span></div>
+      <div class="prog"><i data-prog></i></div>
+      <div class="seq-acc">
+        <button class="btn mini pri" data-seqn="${esc(n)}" data-seqacc="iniciar">Iniciar</button>
+        <button class="btn mini sec" data-seqn="${esc(n)}" data-seqacc="detener">Detener</button>
+      </div>
+    </div>`).join("") || `<div class="vacio">Sin secuencias.</div>`;
+}
+
+// ---------- actualización en vivo ----------
+function pintar(est) {
+  const nuevaFirma = JSON.stringify([est.tipos, Object.keys(est.secuencias), est.simulacion]);
+  if (nuevaFirma !== firma) { firma = nuevaFirma; construir(est); }
+
+  $("#casa").textContent = est.programa || "PLC domótica";
+  $("#sub").textContent = `Ciclo ${est.ciclos.toLocaleString("es-MX")} · scan ${est.scan_ms} ms${est.simulacion ? " · simulación" : ""}`;
+  setEstado(est.error ? "err" : "ok", est.error ? "Error" : "En línea");
+
+  const alerta = $("#alerta");
+  alerta.hidden = !est.error;
+  alerta.innerHTML = est.error ? `${svg("alert")}<div>PLC detenido por error (salidas apagadas): ${esc(est.error)}</div>` : "";
+
+  const luces = Object.keys(est.salidas).filter((n) => est.tipos[n] === "salida" && est.salidas[n]).length;
+  const motores = Object.keys(est.salidas).filter((n) => est.tipos[n] === "motor" && est.salidas[n]).length;
+  $("#k-luces").textContent = luces;
+  $("#k-motores").textContent = motores;
+  $("#k-alarmas").textContent = est.alarmas.length;
+  $("#k-alarmas-box").classList.toggle("bad", est.alarmas.length > 0);
+
+  for (const n in est.salidas) {
+    const card = q(`[data-dev="${CSS.escape(n)}"]`);
+    if (!card) continue;
+    const f = est.forzados[n];
+    const modo = f === undefined ? "auto" : (f ? "on" : "off");
+    const falla = est.fallas[n];
+    card.classList.toggle("on", est.salidas[n]);
+    card.classList.toggle("falla", !!falla);
+    card.querySelectorAll("[data-m]").forEach((b) => {
+      const sel = b.dataset.m === modo;
+      b.classList.toggle("sel", sel);
+      b.classList.toggle("on", sel && b.dataset.m === "on");
+      b.classList.toggle("off", sel && b.dataset.m === "off");
+      b.classList.toggle("auto", sel && b.dataset.m === "auto");
+    });
+    const st = card.querySelector("[data-st]");
+    st.textContent = (est.salidas[n] ? "Encendida" : "Apagada") + (modo === "auto" ? "" : " · forzada") + (falla ? " · FALLA" : "");
+  }
+
+  for (const n in est.entradas) setPunto(n, est.entradas[n]);
+  for (const n in est.marcas) setPunto(n, est.marcas[n]);
+  for (const n in est.bloques) setPunto(n, est.bloques[n]);
+
+  for (const n in est.valores) {
+    const el = q(`[data-val="${CSS.escape(n)}"]`);
+    if (el) el.innerHTML = `${+Number(est.valores[n]).toFixed(2)}`;
+  }
+
+  for (const n in est.secuencias) {
+    const s = est.secuencias[n];
+    const card = q(`[data-seq="${CSS.escape(n)}"]`);
+    if (!card) continue;
+    card.classList.toggle("activa", s.activa);
+    card.querySelector("[data-seqst]").textContent = s.activa
+      ? `Paso ${s.paso + 1}/${s.pasos} · ${s.paso_nombre}`
+      : "parada";
+    card.querySelector("[data-prog]").style.width = s.activa ? `${(s.paso / s.pasos) * 100}%` : "0%";
+  }
+
+  $("#alarmas").innerHTML = est.alarmas.length
+    ? `<div class="alarmas">${est.alarmas.map((a) => `<div class="alarma">${svg("alert")}<span>${esc(a)}</span></div>`).join("")}</div>`
+    : `<div class="sin-alarmas">${svg("check")}Sin alarmas</div>`;
+
+  $("#pie").textContent = `Programa "${est.programa}" · ${est.simulacion ? "modo simulación" : "E/S físicas"}`;
+}
+
+function setPunto(n, on) {
+  const el = q(`[data-dot="${CSS.escape(n)}"]`);
+  if (el) el.classList.toggle("on", !!on);
+}
+
+async function refrescar() {
+  if (ocupado) return;
+  if (!token) { setEstado("err", "Sin token"); return; }
+  ocupado = true;
+  try {
+    pintar(await api("/api/estado"));
+  } catch (e) {
+    setEstado("err", "Sin conexión");
+    if (!/Failed to fetch/.test(e.message)) toast(e.message, true);
+  } finally {
+    ocupado = false;
+  }
+}
+
+// ---------- eventos de control ----------
+document.addEventListener("click", (e) => {
+  const modo = e.target.closest("[data-m]");
+  if (modo) return accion(() => api("/api/forzar", "POST", { nombre: modo.dataset.n, modo: modo.dataset.m }));
+
+  const sim = e.target.closest("[data-sim]");
+  if (sim) return accion(() => api("/api/entrada", "POST", { nombre: sim.dataset.sim, valor: sim.dataset.v === "1" }));
+
+  const enviar = e.target.closest("[data-enviar]");
+  if (enviar) {
+    const nombre = enviar.dataset.enviar;
+    const inp = q(`[data-in="${CSS.escape(nombre)}"]`);
+    if (!inp || inp.value === "") return toast("Escribe un valor antes de enviar");
+    return accion(async () => {
+      await api("/api/valor", "POST", { nombre, valor: Number(inp.value) });
+      inp.value = "";
+      toast(`${etiqueta(nombre)} actualizado`);
+    });
+  }
+
+  const seq = e.target.closest("[data-seqacc]");
+  if (seq) return accion(() => api("/api/secuencia", "POST", { nombre: seq.dataset.seqn, accion: seq.dataset.seqacc }));
+});
+
+$("#btn-reset").onclick = () => accion(async () => {
+  await api("/api/fallas/reset", "POST");
+  toast("Fallas reseteadas");
+});
+
+// ---------- pestañas ----------
+document.querySelectorAll(".tabbar button").forEach((b) => b.addEventListener("click", () => {
+  document.querySelectorAll(".tabbar button").forEach((x) => x.classList.toggle("on", x === b));
+  document.querySelectorAll(".tab").forEach((s) => s.classList.toggle("on", s.id === "t-" + b.dataset.tab));
+  if (b.dataset.tab === "programa" && !$("#editor").value) cargarPrograma();
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}));
+
+// ---------- editor de programa ----------
+function mostrarRes(lineas, ok) {
+  const r = $("#res");
+  r.className = "res show " + (ok ? "ok" : "err");
+  r.replaceChildren(...lineas.map((l) => { const d = document.createElement("div"); d.textContent = l; return d; }));
+}
+
+async function cargarPrograma() {
+  try {
+    const d = await api("/api/programa");
+    $("#editor").value = JSON.stringify(d.programa, null, 2);
+    mostrarRes(["Programa leído desde el PLC."], true);
+  } catch (e) { mostrarRes([e.message], false); }
+}
+
+function editorJSON() {
+  try { return JSON.parse($("#editor").value); }
+  catch (e) { mostrarRes(["JSON inválido: " + e.message], false); return null; }
+}
+
+$("#btn-validar").onclick = async () => {
+  const p = editorJSON();
+  if (!p) return;
+  try {
+    const d = await api("/api/programa/validar", "POST", p);
+    mostrarRes(d.ok ? ["Programa válido. Puedes aplicarlo."] : d.errores, d.ok);
+  } catch (e) { mostrarRes([e.message], false); }
+};
+
+$("#btn-aplicar").onclick = async () => {
+  const p = editorJSON();
+  if (!p) return;
+  if (!confirm("¿Aplicar ahora? Las salidas se apagan un instante mientras se recarga.")) return;
+  try {
+    const d = await api("/api/programa", "POST", p);
+    mostrarRes([d.mensaje], true);
+    toast("Programa aplicado");
+  } catch (e) { mostrarRes([e.message, ...e.errores], false); }
+  refrescar();
+};
+
+$("#btn-restaurar").onclick = async () => {
+  if (!confirm("¿Volver a la versión anterior del programa?")) return;
+  try {
+    await api("/api/programa/restaurar", "POST");
+    await cargarPrograma();
+    toast("Versión anterior restaurada");
+  } catch (e) { mostrarRes([e.message, ...e.errores], false); }
+  refrescar();
+};
+
+$("#btn-recargar").onclick = cargarPrograma;
+
+$("#btn-descargar").onclick = () => {
+  const p = editorJSON();
+  if (!p) return;
+  const url = URL.createObjectURL(new Blob([JSON.stringify(p, null, 2)], { type: "application/json" }));
+  const a = Object.assign(document.createElement("a"), { href: url, download: "programa_plc.json" });
+  a.click();
+  URL.revokeObjectURL(url);
+};
+
+// ---------- token y arranque ----------
+$("#btn-token").onclick = () => {
+  const t = prompt("Token del PLC:", token);
+  if (t !== null) {
+    token = t.trim();
+    localStorage.setItem("plc_token", token);
+    firma = "";
+    refrescar();
+  }
+};
+
+if (!token) {
+  const t = prompt("Token del PLC (archivo .token de la Raspberry):", "");
+  if (t) { token = t.trim(); localStorage.setItem("plc_token", token); }
+}
+refrescar();
+setInterval(refrescar, 1000);
+</script>
+</body>
+</html>

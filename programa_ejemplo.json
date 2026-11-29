@@ -1,0 +1,54 @@
+{
+  "nombre": "Casa demo - domótica",
+  "scan_ms": 100,
+  "entradas": {
+    "pir_pasillo": {"pin": 17, "pull": "down"},
+    "boton_sala": {"pin": 27, "pull": "up"},
+    "boton_subir": {"pin": 23, "pull": "up"},
+    "boton_bajar": {"pin": 24, "pull": "up"},
+    "fin_arriba": {"pin": 25, "pull": "up"},
+    "fin_abajo": {"pin": 16, "pull": "up"}
+  },
+  "salidas": {
+    "luz_pasillo": {"pin": 22, "activa_baja": true},
+    "luz_sala": {"pin": 26, "activa_baja": true},
+    "ventilador": {"pin": 19, "activa_baja": true}
+  },
+  "motores": {
+    "persiana_sube": {"pin": 5, "activa_baja": true, "interbloqueo": "persiana_baja", "max_s": 30},
+    "persiana_baja": {"pin": 6, "activa_baja": true, "interbloqueo": "persiana_sube", "max_s": 30}
+  },
+  "marcas": [],
+  "valores": {
+    "temp_sala": 22.0
+  },
+  "bloques": {
+    "t_pasillo": {"tipo": "TOF", "entrada": "pir_pasillo", "pt_s": 120},
+    "f_sala": {"tipo": "FLANCO", "entrada": "boton_sala"}
+  },
+  "reglas": [
+    {"nombre": "Luz pasillo con PIR", "bobina": "luz_pasillo", "si": "t_pasillo"},
+    {"nombre": "Luz sala: el botón alterna",
+     "bobina": "luz_sala",
+     "si": {"or": [{"and": ["f_sala", {"not": "luz_sala"}]},
+                   {"and": [{"not": "f_sala"}, "luz_sala"]}]}},
+    {"nombre": "Ventilador por temperatura", "bobina": "ventilador",
+     "si": {"cmp": ["temp_sala", ">=", 26]}},
+    {"nombre": "Subir persiana con botón", "bobina": "persiana_sube",
+     "si": {"and": ["boton_subir", {"not": "fin_arriba"}]}},
+    {"nombre": "Bajar persiana con botón", "bobina": "persiana_baja",
+     "si": {"and": ["boton_bajar", {"not": "fin_abajo"}]}}
+  ],
+  "secuencias": [
+    {"nombre": "Buenas noches", "disparo": {"hora": "23:00"}, "repetir": false,
+     "pasos": [
+       {"nombre": "Apagar luces", "poner": {"luz_sala": false, "luz_pasillo": false}, "tiempo_s": 2},
+       {"nombre": "Bajar persiana", "poner": {"persiana_baja": true}, "hasta": "fin_abajo", "tiempo_s": 25}
+     ]},
+    {"nombre": "Buenos días", "disparo": {"hora": "07:30"}, "repetir": false,
+     "pasos": [
+       {"nombre": "Subir persiana", "poner": {"persiana_sube": true}, "hasta": "fin_arriba", "tiempo_s": 25},
+       {"nombre": "Luz de sala", "poner": {"luz_sala": true}, "tiempo_s": 1}
+     ]}
+  ]
+}

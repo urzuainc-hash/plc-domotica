@@ -1,0 +1,14 @@
+# Secretos y datos locales (no se suben)
+.token
+.env
+programa.json
+programa.anterior.json
+rostros.json
+
+# Modelos binarios grandes
+modelos/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
