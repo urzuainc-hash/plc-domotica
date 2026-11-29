@@ -29,6 +29,8 @@ SLUG_RE = re.compile(r"^[a-z][a-z0-9_]{0,30}$")
 FUENTE_RE = re.compile(r"^(usb:\d{1,2}|csi:\d{1,2}|rtsp://[^\s/]+\S*)$")
 DETECTABLES = ("persona", "perro")
 FPS_MIN, FPS_MAX = 1, 10
+# Si una cámara no publica en este tiempo, sus entradas virtuales pasan a falso.
+VISION_TIMEOUT_S = 5.0
 DEFAULTS = {
     "nombre": "", "scan_ms": 100, "entradas": {}, "salidas": {}, "motores": {},
     "marcas": [], "valores": {}, "bloques": {}, "reglas": [], "secuencias": [],
@@ -451,6 +453,10 @@ class PLC:
                             ("marcas", "marca"), ("valores", "valor"), ("bloques", "bloque")):
             for n in p[clave]:
                 self.tipos[n] = tipo
+        self.virtuales = {n: False for n in nombres_virtuales(p)}
+        for n in self.virtuales:
+            self.tipos[n] = "virtual"
+        self._vision = {}  # cámara -> (instante monótono de la última publicación, valores)
         self.entradas = {n: False for n in p["entradas"]}
         self.logicos = {n: False for n in [*p["salidas"], *p["motores"], *p["marcas"]]}
         self.valores = {n: float(v) for n, v in p["valores"].items()}
@@ -467,6 +473,31 @@ class PLC:
     def programa(self):
         with self._lock:
             return copy.deepcopy(self.prog)
+
+    # ---------------- visión (entradas virtuales) ----------------
+    def actualizar_vision(self, camara, valores, ahora=None):
+        """Latido de una cámara: publica el valor de sus entradas virtuales."""
+        ahora = time.monotonic() if ahora is None else ahora
+        with self._lock:
+            if self.prog is None or camara not in self.prog["camaras"]:
+                raise ValueError(f"cámara desconocida '{camara}'")
+            if not isinstance(valores, dict):
+                raise ValueError("'valores' debe ser un objeto {entrada: true/false}")
+            duenas = nombres_virtuales(self.prog)
+            for n, v in valores.items():
+                if duenas.get(n) != camara:
+                    raise ValueError(f"'{n}' no pertenece a la cámara '{camara}'")
+                if not isinstance(v, bool):
+                    raise ValueError(f"'{n}' debe ser true o false")
+            self._vision[camara] = (ahora, dict(valores))
+
+    def _virtuales_vigentes(self, ahora):
+        """Valores de las entradas virtuales; una cámara sin latido reciente cuenta como apagada."""
+        out = {n: False for n in self.virtuales}
+        for cam, (ts, valores) in self._vision.items():
+            if ahora - ts <= VISION_TIMEOUT_S:
+                out.update(valores)
+        return out
 
     # ---------------- E/S ----------------
     def _apagar(self):
@@ -489,8 +520,9 @@ class PLC:
                 return
             p = self.prog
             self.entradas = dict(self.hw.leer())
+            self.virtuales = self._virtuales_vigentes(ahora)
             # Las bobinas se leen del ciclo anterior (así funcionan los autoenclavados)
-            env = {**self.entradas, **self.logicos, **self.valores}
+            env = {**self.entradas, **self.virtuales, **self.logicos, **self.valores}
 
             for n, c in p["bloques"].items():
                 env[n] = _actualizar_bloque(self.bloques[n], c, evaluar(c["entrada"], env), ahora)
@@ -628,6 +660,15 @@ class PLC:
                 raise ValueError(f"entrada desconocida '{nombre}'")
             self.hw.set_entrada(nombre, valor)
 
+    def _estado_vision(self):
+        ahora = time.monotonic()
+        out = {}
+        for cam in (self.prog or {}).get("camaras", {}):
+            ts = self._vision.get(cam, (None, None))[0]
+            out[cam] = {"activa": ts is not None and ahora - ts <= VISION_TIMEOUT_S,
+                        "hace_s": None if ts is None else round(ahora - ts, 2)}
+        return out
+
     def estado(self):
         with self._lock:
             p = self.prog or {}
@@ -648,6 +689,8 @@ class PLC:
                 "error": self.error,
                 "tipos": dict(self.tipos),
                 "entradas": dict(self.entradas),
+                "virtuales": dict(self.virtuales),
+                "vision": self._estado_vision(),
                 "salidas": {n: self.logicos[n] for n in [*p.get("salidas", {}), *p.get("motores", {})]},
                 "marcas": {n: self.logicos[n] for n in p.get("marcas", [])},
                 "valores": dict(self.valores),

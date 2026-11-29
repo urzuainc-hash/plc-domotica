@@ -3,6 +3,7 @@ Ejecutar:  python3 -m unittest -v test_engine
 """
 import copy
 import json
+import time
 import unittest
 from datetime import datetime
 from pathlib import Path
@@ -301,6 +302,60 @@ class CamarasValidacionTests(unittest.TestCase):
         self.assertEqual(p["camaras"]["puerta"]["fps"], 2)
         self.assertIs(p["camaras"]["puerta"]["reconocer"], False)
         self.assertEqual(p["personas"], {})
+
+
+def con_regla_de_persona(prog=None):
+    p = prog or con_camara()
+    p["reglas"] = [{"bobina": "luz_pasillo", "si": "puerta_persona"}]
+    return nuevo_plc(p)
+
+
+class VisionTests(unittest.TestCase):
+    def test_virtuales_empiezan_en_falso(self):
+        plc = con_regla_de_persona()
+        self.assertEqual(plc.virtuales["puerta_persona"], False)
+        self.assertEqual(set(plc.virtuales), {"puerta_persona", "puerta_perro",
+                                              "puerta_desconocido", "puerta_juan"})
+
+    def test_watchdog_apaga_virtuales_sin_latido(self):
+        plc = con_regla_de_persona()
+        plc.actualizar_vision("puerta", {"puerta_persona": True}, ahora=100.0)
+        scan(plc, 101.0)
+        self.assertTrue(plc.virtuales["puerta_persona"])
+        scan(plc, 106.0)  # 6 s sin latido (el límite es 5 s)
+        self.assertFalse(plc.virtuales["puerta_persona"])
+
+    def test_regla_con_virtual_enciende_y_apaga_salida(self):
+        plc = con_regla_de_persona()
+        plc.actualizar_vision("puerta", {"puerta_persona": True}, ahora=10.0)
+        scan(plc, 10.5)
+        self.assertTrue(salidas(plc)["luz_pasillo"])
+        scan(plc, 16.0)
+        self.assertFalse(salidas(plc)["luz_pasillo"])
+
+    def test_vision_rechaza_tag_de_otra_camara(self):
+        p = con_camara()
+        p["camaras"]["patio"] = {"fuente": "usb:1", "detectar": ["persona"]}
+        plc = nuevo_plc(p)
+        with self.assertRaises(ValueError):
+            plc.actualizar_vision("patio", {"puerta_persona": True})
+
+    def test_vision_rechaza_camara_inexistente_y_valor_no_bool(self):
+        plc = con_regla_de_persona()
+        with self.assertRaises(ValueError):
+            plc.actualizar_vision("cocina", {"cocina_persona": True})
+        with self.assertRaises(ValueError):
+            plc.actualizar_vision("puerta", {"puerta_persona": 1})
+
+    def test_estado_muestra_vision(self):
+        plc = con_regla_de_persona()
+        self.assertFalse(plc.estado()["vision"]["puerta"]["activa"])
+        plc.actualizar_vision("puerta", {"puerta_persona": True})
+        scan(plc, time.monotonic())
+        e = plc.estado()
+        self.assertTrue(e["vision"]["puerta"]["activa"])
+        self.assertLess(e["vision"]["puerta"]["hace_s"], 5.0)
+        self.assertTrue(e["virtuales"]["puerta_persona"])
 
 
 if __name__ == "__main__":
