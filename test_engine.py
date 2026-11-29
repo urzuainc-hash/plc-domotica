@@ -356,6 +356,7 @@ class VisionTests(unittest.TestCase):
         self.assertTrue(e["vision"]["puerta"]["activa"])
         self.assertLess(e["vision"]["puerta"]["hace_s"], 5.0)
         self.assertTrue(e["virtuales"]["puerta_persona"])
+        self.assertEqual(e["personas"], {"juan": "Juan"})
 
 
 if __name__ == "__main__":

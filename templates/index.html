@@ -97,6 +97,10 @@
   input[type=number], textarea { background: var(--bg); color: var(--txt); border: 1px solid var(--line); border-radius: 10px; }
   input[type=number] { width: 96px; min-height: 40px; padding: 8px 10px; }
   input[type=number]:focus, textarea:focus { outline: 2px solid rgba(45, 212, 191, .5); outline-offset: 0; }
+  input[type=text] { background: var(--bg); color: var(--txt); border: 1px solid var(--line); border-radius: 10px;
+    min-height: 40px; padding: 8px 10px; flex: 1; min-width: 0; }
+  input[type=text]:focus { outline: 2px solid rgba(45, 212, 191, .5); outline-offset: 0; }
+  label.btn { cursor: pointer; }
 
   .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; padding: 8px 14px;
     border-radius: 12px; border: 1px solid var(--line); background: var(--panel2); color: var(--txt); cursor: pointer; font-size: 14px; }
@@ -204,6 +208,7 @@
     <div class="card"><div class="card-h"><h2>Secuencias</h2></div><div id="secuencias"></div></div>
     <div class="card"><div class="card-h"><h2>Sensores</h2></div><div class="lista" id="valores"></div></div>
     <div class="card"><div class="card-h"><h2>Entradas</h2></div><div class="lista" id="entradas"></div></div>
+    <div class="card"><div class="card-h"><h2>Visión</h2></div><div class="lista" id="vision"></div><div class="lista" id="virtuales"></div></div>
     <div class="card"><div class="card-h"><h2>Bloques y marcas</h2></div><div id="bloques"></div></div>
 
     <div class="card">
@@ -218,6 +223,15 @@
 
   <!-- ============ PROGRAMA ============ -->
   <section class="tab" id="t-programa">
+    <div class="card">
+      <div class="card-h"><h2>Personas</h2></div>
+      <p class="pie" style="margin-top:0">Inscribe de 5 a 10 fotos con un solo rostro cada una. Las fotos no se guardan: solo queda el vector del rostro.</p>
+      <div class="barra">
+        <input type="text" id="nueva-persona" placeholder="Nombre, p. ej. Ana" aria-label="Nombre de la nueva persona" maxlength="40">
+        <button class="btn pri" id="btn-crear-persona">Añadir</button>
+      </div>
+      <div class="lista" id="personas"></div>
+    </div>
     <div class="card">
       <div class="card-h"><h2>Programa (JSON)</h2></div>
       <div class="barra">
@@ -377,6 +391,12 @@ function construir(est) {
                    <button class="btn mini" data-sim="${n}" data-v="0">OFF</button>` : ""}
     </div>`).join("") || `<div class="vacio">Sin entradas.</div>`;
 
+  $("#virtuales").innerHTML = de("virtual").map((n) => `
+    <div class="fila">
+      <i class="dot" data-dot="${n}"></i>
+      <div class="nom"><b>${esc(etiqueta(n))}</b><small>${n} · cámara</small></div>
+    </div>`).join("");
+
   $("#valores").innerHTML = de("valor").map((n) => `
     <div class="fila">
       <div class="nom"><b>${esc(etiqueta(n))}</b><small>${n}</small></div>
@@ -439,8 +459,18 @@ function pintar(est) {
   }
 
   for (const n in est.entradas) setPunto(n, est.entradas[n]);
+  for (const n in est.virtuales) setPunto(n, est.virtuales[n]);
   for (const n in est.marcas) setPunto(n, est.marcas[n]);
   for (const n in est.bloques) setPunto(n, est.bloques[n]);
+
+  const camaras = Object.keys(est.vision || {});
+  $("#vision").innerHTML = camaras.map((c) => {
+    const v = est.vision[c];
+    const estado = v.activa ? `publicando · hace ${v.hace_s} s` : "sin señal";
+    return `<div class="fila"><i class="dot ${v.activa ? "on" : ""}"></i>
+      <div class="nom"><b>${esc(etiqueta(c))}</b><small>${estado}</small></div></div>`;
+  }).join("") || `<div class="vacio">Sin cámaras configuradas.</div>`;
+  pintarPersonas(est);
 
   for (const n in est.valores) {
     const el = q(`[data-val="${CSS.escape(n)}"]`);
@@ -463,6 +493,47 @@ function pintar(est) {
     : `<div class="sin-alarmas">${svg("check")}Sin alarmas</div>`;
 
   $("#pie").textContent = `Programa "${est.programa}" · ${est.simulacion ? "modo simulación" : "E/S físicas"}`;
+}
+
+// ---------- personas ----------
+let firmaPersonas = "";
+
+function pintarPersonas(est) {
+  const nueva = JSON.stringify(est.personas || {});
+  if (nueva === firmaPersonas) return;
+  firmaPersonas = nueva;
+  $("#personas").innerHTML = Object.entries(est.personas || {}).map(([slug, nombre]) => `
+    <div class="fila">
+      <div class="nom"><b>${esc(nombre)}</b><small>${esc(slug)}</small></div>
+      <label class="btn mini sec">Fotos<input type="file" accept="image/jpeg,image/png" multiple hidden data-fotos="${esc(slug)}"></label>
+      <button class="btn mini sec" data-borrar-persona="${esc(slug)}">Borrar</button>
+    </div>`).join("") || `<div class="vacio">Sin personas registradas.</div>`;
+}
+
+// Nombre visible -> identificador válido (minúsculas, sin acentos ni espacios).
+// El servidor valida el resultado; aquí solo se hace una primera limpieza.
+function slugDe(nombre) {
+  let s = nombre.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+  if (/^\d/.test(s)) s = "p_" + s;
+  return s.slice(0, 31).replace(/_+$/, "");
+}
+
+async function subirFotos(slug, archivos) {
+  const datos = new FormData();
+  for (const f of archivos) datos.append("fotos", f);
+  const r = await fetch(`/api/personas/${encodeURIComponent(slug)}/fotos`, {
+    method: "POST",
+    headers: { "X-PLC-Token": token },
+    body: datos,
+  });
+  const cuerpo = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    const e = new Error(r.status === 401 ? "Token incorrecto (toca la llave)" : (cuerpo.error || `Error HTTP ${r.status}`));
+    e.errores = cuerpo.errores || [];
+    throw e;
+  }
+  return cuerpo;
 }
 
 function setPunto(n, on) {
@@ -506,7 +577,40 @@ document.addEventListener("click", (e) => {
 
   const seq = e.target.closest("[data-seqacc]");
   if (seq) return accion(() => api("/api/secuencia", "POST", { nombre: seq.dataset.seqn, accion: seq.dataset.seqacc }));
+
+  const borrar = e.target.closest("[data-borrar-persona]");
+  if (borrar) {
+    const slug = borrar.dataset.borrarPersona;
+    if (!confirm(`¿Borrar a "${slug}" y su rostro registrado? No se puede deshacer.`)) return;
+    return accion(async () => {
+      await api(`/api/personas/${encodeURIComponent(slug)}`, "DELETE");
+      toast("Persona borrada");
+    });
+  }
 });
+
+document.addEventListener("change", (e) => {
+  const entrada = e.target;
+  if (!entrada.matches || !entrada.matches("[data-fotos]")) return;
+  const archivos = [...entrada.files];
+  entrada.value = "";
+  if (archivos.length < 5 || archivos.length > 10) return toast("Elige entre 5 y 10 fotos", true);
+  accion(async () => {
+    const r = await subirFotos(entrada.dataset.fotos, archivos);
+    toast(`Rostro registrado con ${r.muestras} fotos`);
+  });
+});
+
+$("#btn-crear-persona").onclick = () => {
+  const nombre = $("#nueva-persona").value.trim();
+  if (!nombre) return toast("Escribe el nombre de la persona", true);
+  const slug = slugDe(nombre);
+  accion(async () => {
+    await api("/api/personas", "POST", { slug, nombre });
+    $("#nueva-persona").value = "";
+    toast(`"${nombre}" creada. Ahora sube sus fotos.`);
+  });
+};
 
 $("#btn-reset").onclick = () => accion(async () => {
   await api("/api/fallas/reset", "POST");

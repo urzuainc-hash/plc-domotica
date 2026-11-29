@@ -690,6 +690,7 @@ class PLC:
                 "tipos": dict(self.tipos),
                 "entradas": dict(self.entradas),
                 "virtuales": dict(self.virtuales),
+                "personas": dict(p.get("personas", {})),
                 "vision": self._estado_vision(),
                 "salidas": {n: self.logicos[n] for n in [*p.get("salidas", {}), *p.get("motores", {})]},
                 "marcas": {n: self.logicos[n] for n in p.get("marcas", [])},

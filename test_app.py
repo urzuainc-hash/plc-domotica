@@ -181,6 +181,11 @@ class PersonasApiTests(unittest.TestCase):
         archivos = [(io.BytesIO(f), f"foto{i}.png") for i, f in enumerate(fotos)]
         return self.c.post(f"/api/personas/{persona}/fotos", headers=H, data={"fotos": archivos})
 
+    def test_pagina_tiene_tarjetas_de_visión_y_personas(self):
+        html = self.c.get("/").get_data(as_text=True)
+        for ident in ['id="personas"', 'id="vision"', 'id="virtuales"', 'id="btn-crear-persona"']:
+            self.assertIn(ident, html)
+
     def test_crear_persona(self):
         r = self.c.post("/api/personas", headers=H, json={"slug": "ana", "nombre": "Ana"})
         self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
