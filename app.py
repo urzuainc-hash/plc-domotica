@@ -174,6 +174,14 @@ def reset_fallas():
     return jsonify(ok=True)
 
 
+@app.post("/api/vision")
+def vision():
+    datos = request.get_json(silent=True)
+    if not isinstance(datos, dict):
+        return error("El cuerpo debe ser un objeto JSON")
+    return ejecutar(plc.actualizar_vision, str(datos.get("camara", "")), datos.get("valores"))
+
+
 def iniciar():
     global plc, TOKEN
     TOKEN = cargar_token()

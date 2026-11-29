@@ -13,6 +13,8 @@ TMP = Path(tempfile.mkdtemp())
 os.environ.update(PLC_IO="sim", PLC_TOKEN="prueba-123", PLC_PROGRAMA=str(TMP / "programa.json"))
 sys.path.insert(0, str(BASE))
 import app as servidor  # noqa: E402
+from engine import PLC  # noqa: E402
+from hal import crear_hardware  # noqa: E402
 
 H = {"X-PLC-Token": "prueba-123"}
 NOMBRE_EJEMPLO = json.loads((BASE / "programa_ejemplo.json").read_text(encoding="utf-8"))["nombre"]
@@ -71,6 +73,56 @@ class ApiTests(unittest.TestCase):
             self.c.post("/api/secuencia", headers=H, json={"nombre": "Buenas noches", "accion": "detener"}).status_code,
             200)
         self.assertEqual(self.c.post("/api/fallas/reset", headers=H).status_code, 200)
+
+
+def programa_con_camara():
+    p = json.loads((BASE / "programa_ejemplo.json").read_text(encoding="utf-8"))
+    p["camaras"] = {"puerta": {"fuente": "usb:0", "detectar": ["persona", "perro"]},
+                    "patio": {"fuente": "usb:1", "detectar": ["persona"]}}
+    return p
+
+
+class VisionApiTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # PLC propio con cámaras, sin tocar el de ApiTests
+        servidor.TOKEN = "prueba-123"
+        servidor.plc = PLC(crear_hardware)
+        servidor.plc.cargar(programa_con_camara())
+        cls.c = servidor.app.test_client()
+
+    @classmethod
+    def tearDownClass(cls):
+        servidor.plc.cerrar()
+
+    def test_vision_requiere_token(self):
+        r = self.c.post("/api/vision", json={"camara": "puerta", "valores": {}})
+        self.assertEqual(r.status_code, 401)
+
+    def test_vision_publica_y_estado_lo_muestra(self):
+        r = self.c.post("/api/vision", headers=H,
+                        json={"camara": "puerta", "valores": {"puerta_persona": True}})
+        self.assertEqual(r.status_code, 200)
+        servidor.plc.scan()  # el scan es quien aplica los valores publicados
+        e = self.c.get("/api/estado", headers=H).get_json()
+        self.assertTrue(e["virtuales"]["puerta_persona"])
+        self.assertTrue(e["vision"]["puerta"]["activa"])
+
+    def test_vision_camara_desconocida_400(self):
+        r = self.c.post("/api/vision", headers=H, json={"camara": "cocina", "valores": {}})
+        self.assertEqual(r.status_code, 400)
+
+    def test_vision_rechaza_tag_ajeno_y_valor_no_bool(self):
+        r = self.c.post("/api/vision", headers=H,
+                        json={"camara": "patio", "valores": {"puerta_persona": True}})
+        self.assertEqual(r.status_code, 400)
+        r = self.c.post("/api/vision", headers=H,
+                        json={"camara": "puerta", "valores": {"puerta_persona": "si"}})
+        self.assertEqual(r.status_code, 400)
+
+    def test_vision_cuerpo_no_objeto_400(self):
+        r = self.c.post("/api/vision", headers=H, json=[1, 2])
+        self.assertEqual(r.status_code, 400)
 
 
 if __name__ == "__main__":
