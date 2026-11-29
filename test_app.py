@@ -1,12 +1,17 @@
 """Pruebas de la API web (Flask test client, E/S simuladas).
 Ejecutar:  python3 -m unittest -v test_app
 """
+import io
 import json
 import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
+
+import cv2
+import numpy as np
 
 BASE = Path(__file__).resolve().parent
 TMP = Path(tempfile.mkdtemp())
@@ -15,6 +20,7 @@ sys.path.insert(0, str(BASE))
 import app as servidor  # noqa: E402
 from engine import PLC  # noqa: E402
 from hal import crear_hardware  # noqa: E402
+from registro import AlmacenRostros  # noqa: E402
 
 H = {"X-PLC-Token": "prueba-123"}
 NOMBRE_EJEMPLO = json.loads((BASE / "programa_ejemplo.json").read_text(encoding="utf-8"))["nombre"]
@@ -123,6 +129,107 @@ class VisionApiTests(unittest.TestCase):
     def test_vision_cuerpo_no_objeto_400(self):
         r = self.c.post("/api/vision", headers=H, json=[1, 2])
         self.assertEqual(r.status_code, 400)
+
+
+class FakeReconocedorApp:
+    """Doble del reconocedor: una imagen negra no tiene rostro; las demás tienen uno."""
+
+    def embeddings(self, imagen):
+        if imagen.max() == 0:
+            return []
+        return [unit([1.0, 0.0])]
+
+
+def unit(v):
+    v = np.array(v, dtype=float)
+    return v / np.linalg.norm(v)
+
+
+def png(valor):
+    ok, buf = cv2.imencode(".png", np.full((8, 8, 3), valor, np.uint8))
+    return buf.tobytes()
+
+
+def programa_con_personas():
+    p = programa_con_camara()
+    p["camaras"]["puerta"]["reconocer"] = True
+    p["personas"] = {"juan": "Juan"}
+    p["reglas"].append({"bobina": "luz_pasillo", "si": "puerta_juan"})
+    return p
+
+
+class PersonasApiTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self._previo = (servidor.ARCHIVO, servidor.ANTERIOR, servidor.RECONOCEDOR,
+                        servidor.ROSTROS, servidor.plc, servidor.TOKEN)
+        servidor.ARCHIVO = self.tmp / "programa.json"
+        servidor.ANTERIOR = self.tmp / "programa.anterior.json"
+        servidor.RECONOCEDOR = FakeReconocedorApp()
+        servidor.ROSTROS = AlmacenRostros(self.tmp / "rostros.json")
+        servidor.TOKEN = "prueba-123"
+        servidor.plc = PLC(crear_hardware)
+        servidor.plc.cargar(programa_con_personas())
+        self.c = servidor.app.test_client()
+
+    def tearDown(self):
+        servidor.plc.cerrar()
+        (servidor.ARCHIVO, servidor.ANTERIOR, servidor.RECONOCEDOR,
+         servidor.ROSTROS, servidor.plc, servidor.TOKEN) = self._previo
+
+    def subir_fotos(self, persona, fotos):
+        archivos = [(io.BytesIO(f), f"foto{i}.png") for i, f in enumerate(fotos)]
+        return self.c.post(f"/api/personas/{persona}/fotos", headers=H, data={"fotos": archivos})
+
+    def test_crear_persona(self):
+        r = self.c.post("/api/personas", headers=H, json={"slug": "ana", "nombre": "Ana"})
+        self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+        self.assertEqual(servidor.plc.programa()["personas"]["ana"], "Ana")
+
+    def test_crear_persona_duplicada_409(self):
+        r = self.c.post("/api/personas", headers=H, json={"slug": "juan", "nombre": "Juan"})
+        self.assertEqual(r.status_code, 409)
+
+    def test_crear_persona_con_slug_invalido_422(self):
+        r = self.c.post("/api/personas", headers=H, json={"slug": "Ana Ruiz", "nombre": "Ana"})
+        self.assertEqual(r.status_code, 422)
+        self.assertNotIn("Ana Ruiz", servidor.plc.programa()["personas"])
+
+    def test_fotos_con_una_sin_rostro_422_y_no_guarda(self):
+        r = self.subir_fotos("juan", [png(255), png(255), png(0), png(255), png(255)])
+        self.assertEqual(r.status_code, 422)
+        self.assertIn("foto 3: sin rostro", r.get_data(as_text=True))
+        self.assertNotIn("juan", servidor.ROSTROS.cargar())
+
+    def test_fotos_validas_guardan_embedding(self):
+        r = self.subir_fotos("juan", [png(255)] * 5)
+        self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+        self.assertEqual(r.get_json()["muestras"], 5)
+        self.assertIn("juan", servidor.ROSTROS.cargar())
+
+    def test_fotos_de_persona_inexistente_404(self):
+        self.assertEqual(self.subir_fotos("ana", [png(255)] * 5).status_code, 404)
+
+    def test_fotos_sin_modelos_503(self):
+        servidor.RECONOCEDOR = None
+        with mock.patch.dict(os.environ, {"PLC_MODELOS": str(self.tmp / "sin_modelos")}):
+            r = self.subir_fotos("juan", [png(255)] * 5)
+        self.assertEqual(r.status_code, 503)
+
+    def test_borrar_persona_en_uso_422(self):
+        servidor.ROSTROS.guardar("juan", unit([1.0, 0.0]))
+        r = self.c.delete("/api/personas/juan", headers=H)
+        self.assertEqual(r.status_code, 422)
+        self.assertIn("juan", servidor.plc.programa()["personas"])
+        self.assertIn("juan", servidor.ROSTROS.cargar())
+
+    def test_borrar_persona_libre_quita_embedding(self):
+        self.c.post("/api/personas", headers=H, json={"slug": "ana", "nombre": "Ana"})
+        servidor.ROSTROS.guardar("ana", unit([0.0, 1.0]))
+        r = self.c.delete("/api/personas/ana", headers=H)
+        self.assertEqual(r.status_code, 200, r.get_data(as_text=True))
+        self.assertNotIn("ana", servidor.plc.programa()["personas"])
+        self.assertNotIn("ana", servidor.ROSTROS.cargar())
 
 
 if __name__ == "__main__":

@@ -23,6 +23,7 @@ from flask import Flask, jsonify, render_template, request
 
 from engine import PLC, ErrorPrograma, validar
 from hal import crear_hardware
+from registro import MAX_FOTOS, MIN_FOTOS, AlmacenRostros, decodificar_imagen, enrolar
 
 BASE = Path(__file__).resolve().parent
 ARCHIVO = Path(os.environ.get("PLC_PROGRAMA", BASE / "programa.json"))
@@ -33,6 +34,8 @@ PUERTO = int(os.environ.get("PLC_PUERTO", "8080"))
 app = Flask(__name__)
 plc = None
 TOKEN = ""
+ROSTROS = AlmacenRostros(os.environ.get("PLC_ROSTROS", BASE / "rostros.json"))
+RECONOCEDOR = None  # se crea la primera vez que se inscribe a alguien (OpenCV pesa)
 
 
 def cargar_token():
@@ -180,6 +183,64 @@ def vision():
     if not isinstance(datos, dict):
         return error("El cuerpo debe ser un objeto JSON")
     return ejecutar(plc.actualizar_vision, str(datos.get("camara", "")), datos.get("valores"))
+
+
+def obtener_reconocedor():
+    global RECONOCEDOR
+    if RECONOCEDOR is None:
+        from vision_modelos import Reconocedor  # import perezoso: la web arranca sin OpenCV
+
+        modelos = Path(os.environ.get("PLC_MODELOS", BASE / "modelos"))
+        RECONOCEDOR = Reconocedor(str(modelos / "face_detection_yunet_2023mar.onnx"),
+                                  str(modelos / "face_recognition_sface_2021dec.onnx"))
+    return RECONOCEDOR
+
+
+@app.post("/api/personas")
+def crear_persona():
+    datos = request.get_json(silent=True) or {}
+    slug = str(datos.get("slug", "")).strip()
+    nombre = str(datos.get("nombre", "")).strip()
+    prog = plc.programa()
+    if slug in prog.get("personas", {}):
+        return error(f"ya existe la persona '{slug}'", 409)
+    prog.setdefault("personas", {})[slug] = nombre
+    return responder_aplicacion(prog, f"Persona '{slug}' creada; ahora inscriba sus fotos")
+
+
+@app.post("/api/personas/<slug>/fotos")
+def inscribir_fotos(slug):
+    if slug not in plc.programa().get("personas", {}):
+        return error(f"no existe la persona '{slug}'", 404)
+    archivos = request.files.getlist("fotos")
+    if not MIN_FOTOS <= len(archivos) <= MAX_FOTOS:
+        return error(f"se piden entre {MIN_FOTOS} y {MAX_FOTOS} fotos (recibidas {len(archivos)})", 422)
+    try:
+        reconocedor = obtener_reconocedor()
+    except Exception as exc:
+        return error(f"Modelos de rostros no disponibles en modelos/: {exc}", 503)
+    try:
+        embedding = enrolar([decodificar_imagen(a.read()) for a in archivos], reconocedor)
+    except ValueError as exc:
+        return error(str(exc), 422)
+    ROSTROS.guardar(slug, embedding)  # las fotos ya no existen: solo queda el embedding
+    return jsonify(ok=True, muestras=len(archivos))
+
+
+@app.delete("/api/personas/<slug>")
+def borrar_persona(slug):
+    prog = plc.programa()
+    if slug not in prog.get("personas", {}):
+        return error(f"no existe la persona '{slug}'", 404)
+    del prog["personas"][slug]
+    try:
+        aplicar(prog)
+    except ErrorPrograma as exc:
+        return error("No se puede borrar: una regla o secuencia usa a esta persona", 422, exc.errores)
+    except Exception as exc:
+        return error(f"No se pudo configurar el hardware o guardar: {exc}", 500)
+    ROSTROS.borrar(slug)  # solo después de que el programa quedó bien
+    return jsonify(ok=True, mensaje=f"Persona '{slug}' borrada")
 
 
 def iniciar():
